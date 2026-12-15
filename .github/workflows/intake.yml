@@ -1,0 +1,88 @@
+# Test, then build the music intake image (PowerShell, ffmpeg, TagLibSharp, the pipeline, the skill, the runner)
+# for amd64 and arm64. Claude Code is not in it: the container installs it on first start.
+#
+#   ghcr.io/potakhov/pixel-radio-intake:latest       the newest release (a v* tag)
+#   ghcr.io/potakhov/pixel-radio-intake:1.2.3, :1.2  each release
+#   ghcr.io/potakhov/pixel-radio-intake:edge         the newest build of main
+#   ghcr.io/potakhov/pixel-radio-intake:sha-<short>  every build
+name: intake
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "intake/**"
+      - ".github/workflows/intake.yml"
+  pull_request:
+    paths:
+      - "intake/**"
+      - ".github/workflows/intake.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: intake-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      # the tests first, on amd64, in the image itself
+      - uses: docker/build-push-action@v6
+        with:
+          context: intake
+          load: true
+          tags: intake:test
+          cache-from: type=gha,scope=intake
+          cache-to: type=gha,mode=max,scope=intake
+      - name: test the pipeline and the runner
+        run: |
+          docker run --rm --entrypoint "" -e HOME=/tmp intake:test sh -ec '
+            pwsh -NoProfile -Command "Install-Module Pester -MinimumVersion 5.5.0 -Force -Scope CurrentUser"
+            cd /app/scripts && pwsh -NoProfile -File tests/Run-Tests.ps1
+            cd /app/runner && python3 -m unittest -v test_intake'
+      - name: test the first start (drops root, installs Claude Code into the data volume)
+        run: |
+          test "$(docker run --rm intake:test id -u)" = 1000
+          docker run --rm intake:test sh -ec 'intake install-claude && claude --version && test -x /data/home/.local/bin/claude'
+          # a data folder that already belongs to the user (a bind mount), with no home in it yet
+          mkdir -p "$RUNNER_TEMP/data" && sudo chown 1000:1000 "$RUNNER_TEMP/data"
+          docker run --rm -v "$RUNNER_TEMP/data:/data" intake:test sh -ec 'intake install-claude && claude --version'
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/potakhov/pixel-radio-intake
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=edge,branch=main
+            type=sha,prefix=sha-
+          labels: |
+            org.opencontainers.image.title=Pixel Radio music intake
+            org.opencontainers.image.description=Sorts new music into the library with Claude Code, for the Pixel Radio server
+            org.opencontainers.image.licenses=MIT
+      - if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: intake
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=intake
+          cache-to: type=gha,mode=max,scope=intake

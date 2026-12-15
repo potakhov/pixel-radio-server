@@ -1,0 +1,18 @@
+/ai-player
+/pixel-radio
+/ai-player.exe
+/pixel-radio.exe
+*.db
+*.db-wal
+*.db-shm
+
+# analyzer (Python)
+analyzer/.venv/
+analyzer/models/
+analyzer/cache/
+__pycache__/
+*.pyc
+/dev-data/
+/deploy/.env
+/dev-data.log
+/analyzer/.worker-token

@@ -1,0 +1,29 @@
+Pixel Radio server
+Copyright (c) the Pixel Radio authors. The code is licensed under the MIT License (LICENSE).
+
+Not covered by the MIT License:
+
+- The name "Pixel Radio" and the Pixel artwork (art/, and the icons and pictures made from it): all rights
+  reserved. Forks that publish apps or a hosted service must use their own name and art.
+
+Third-party material used or downloaded at run time:
+
+- Discogs-EffNet (discogs-effnet-bsdynamic-1.onnx, discogs-effnet-bs64-1.json), by the Music Technology Group,
+  Universitat Pompeu Fabra (https://essentia.upf.edu/models.html). Licensed CC BY-NC-SA 4.0
+  (https://creativecommons.org/licenses/by-nc-sa/4.0/). Not included in this repository or the images: the analyzer
+  downloads it on first start. Free for non-commercial use; MTG offers a proprietary license for commercial use.
+- Artist biographies: introductions of English Wikipedia articles, CC BY-SA 4.0
+  (https://creativecommons.org/licenses/by-sa/4.0/), credited and linked where they are shown.
+- Artist data from MusicBrainz (https://musicbrainz.org, core data CC0) and ListenBrainz (https://listenbrainz.org).
+- Fonts in internal/web/static/fonts: Barlow Condensed, Inter, JetBrains Mono and Nunito, under the SIL Open Font
+  License 1.1 (https://openfontlicense.org). Each font's license and copyright line: OFL-*.txt in that folder.
+
+Libraries (see go.mod and analyzer/pyproject.toml for versions):
+
+- Go: modernc.org/sqlite and modernc.org/libc (BSD-3-Clause), golang.org/x/crypto, x/term, x/text, x/image, x/sys
+  (BSD-3-Clause), github.com/google/uuid (BSD-3-Clause), github.com/dustin/go-humanize (MIT),
+  github.com/mattn/go-isatty (MIT), github.com/ncruces/go-strftime (MIT), github.com/remyoudompheng/bigfft
+  (BSD-3-Clause).
+- Python (the analyzer): numpy (BSD-3-Clause), onnxruntime (MIT), mutagen (GPL-2.0-or-later).
+- The analyzer image also contains ffmpeg from Debian (LGPL-2.1-or-later / GPL-2.0-or-later), run as a separate
+  program.

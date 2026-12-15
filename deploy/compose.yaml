@@ -1,0 +1,83 @@
+# Pixel Radio: the server and its analyzer, next to your music.
+#
+#   cp deploy/.env.example deploy/.env      # then set MUSIC_DIR (and whatever else you like)
+#   docker compose -f deploy/compose.yaml up -d
+#   docker logs pixel-radio                 # the setup code for the first account; then open http://<host>:8080
+#
+# The analyzer scans the music folder at start and every SCAN_INTERVAL, analyzes what's new (a first run over a big
+# library takes hours on a CPU) and uploads it; the stations work as soon as the first tracks are in. Configuration:
+# docs/configuration.md.
+#
+# The music intake (optional; intake/README.md) sorts new downloads into the library with Claude Code:
+#   docker compose -f deploy/compose.yaml --profile intake up -d
+name: pixel-radio
+
+services:
+  server:
+    image: ghcr.io/potakhov/pixel-radio-server:latest
+    container_name: pixel-radio
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      PUID: ${PUID:-1000}                       # who owns ./data on the host
+      PGID: ${PGID:-1000}
+      SCAN_INTERVAL: ${SCAN_INTERVAL:-1h}       # how often the analyzer looks for new music ("off": only on request)
+      SCAN_TOKEN: ${SCAN_TOKEN:-}               # lets a script ask for a scan: POST /api/scan with this as a bearer token
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}     # your reverse proxy's address(es); see docs/reverse-proxy.md
+      WORKER_TOKEN_FILE: /worker/token          # the analyzer's token, made at first start
+      # BACKUP_DIR: /backup                     # hourly database snapshots (mount a folder there)
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data                            # the database
+      - ./worker:/worker                        # the analyzer's token, on its own: the analyzer sees only this
+      - ${MUSIC_DIR:?set MUSIC_DIR in .env}:/music:ro
+      # - /path/to/backups:/backup
+
+  analyzer:
+    image: ghcr.io/potakhov/pixel-radio-analyzer:latest
+    container_name: pixel-radio-analyzer
+    restart: unless-stopped
+    depends_on: [server]
+    environment:
+      TZ: ${TZ:-UTC}
+      PUID: ${PUID:-1000}                       # the same user as the server: it reads the server's token
+      PGID: ${PGID:-1000}
+      SERVER_URL: http://server:8080
+      WORKER_TOKEN_FILE: /worker/token
+      SCAN_NAMES: ${SCAN_NAMES:-tags}           # tags, or folders for an Artist/YYYY Album/NN - Title.ext library
+      ANALYZER_WORKERS: ${ANALYZER_WORKERS:-1}  # files analyzed at once (each one adds memory)
+      MUSICBRAINZ_CONTACT: ${MUSICBRAINZ_CONTACT:-}  # your email or URL, sent with MusicBrainz lookups
+    volumes:
+      - ./analyzer-data:/data                   # the analysis cache and the model files
+      - ${MUSIC_DIR:?set MUSIC_DIR in .env}:/music:ro
+      - ./worker:/worker:ro                     # the server's token (never its database)
+
+  intake:
+    image: ghcr.io/potakhov/pixel-radio-intake:latest
+    container_name: pixel-radio-intake
+    profiles: [intake]                          # off unless started with --profile intake
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      PUID: ${PUID:-1000}                       # who owns ./intake-data, and writes to the library
+      PGID: ${PGID:-1000}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}             # one of these two, for Claude Code
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      INTAKE_AGENT: ${INTAKE_AGENT:-claude}     # claude, or none: the pipeline alone, no AI
+      INTAKE_WATCH: ${INTAKE_WATCH:-true}       # take what lands in the inbox once it has settled
+      INTAKE_TRIGGER_TOKEN: ${INTAKE_TRIGGER_TOKEN:-}       # turns on POST /run for download clients
+      INTAKE_UNANSWERED: ${INTAKE_UNANSWERED:-decide}       # decide, or handoff questions nobody answers
+      INTAKE_BUDGET_USD: ${INTAKE_BUDGET_USD:-5}
+      INTAKE_MODEL: ${INTAKE_MODEL:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}           # optional: reports and questions on Telegram
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      SCAN_URL: http://server:8080/api/scan     # tells the server to scan once albums are in
+      SCAN_TOKEN: ${SCAN_TOKEN:-}
+      MUSICBRAINZ_CONTACT: ${MUSICBRAINZ_CONTACT:-}
+    # ports:
+    #   - "8090:8090"                           # only for the HTTP trigger (INTAKE_TRIGGER_TOKEN)
+    volumes:
+      - ./intake-data:/data                     # Claude Code, logs, state
+      - ${MUSIC_DIR:?set MUSIC_DIR in .env}:/music          # read-write: the intake is the only one that writes here
+      - ${INTAKE_DIR:?set INTAKE_DIR in .env}:/inbox        # where new music arrives

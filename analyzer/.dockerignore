@@ -1,0 +1,6 @@
+.venv
+cache
+.worker-token
+__pycache__
+*.pyc
+models

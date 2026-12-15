@@ -1,0 +1,9 @@
+[project]
+name = "pixel-radio-analyzer"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "mutagen>=1.48",
+    "numpy>=2.5.4",
+    "onnxruntime-gpu[cuda,cudnn]>=1.31.1",
+]
