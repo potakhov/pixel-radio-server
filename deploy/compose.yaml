@@ -70,6 +70,10 @@ services:
       INTAKE_UNANSWERED: ${INTAKE_UNANSWERED:-decide}       # decide, or handoff questions nobody answers
       INTAKE_BUDGET_USD: ${INTAKE_BUDGET_USD:-5}
       INTAKE_MODEL: ${INTAKE_MODEL:-}
+      INTAKE_MAX_HOURS: ${INTAKE_MAX_HOURS:-12}             # a run is stopped after this long
+      INTAKE_SETTLE_MINUTES: ${INTAKE_SETTLE_MINUTES:-10}   # how long an item must stay unchanged before it's taken
+      INTAKE_PIPELINE_FLAGS: ${INTAKE_PIPELINE_FLAGS:-}     # with INTAKE_AGENT=none: -NoTrim, -SkipConversion, -SkipArtistArtFetch
+      CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-stable}   # stable, latest, or a version number
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}           # optional: reports and questions on Telegram
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       SCAN_URL: http://server:8080/api/scan     # tells the server to scan once albums are in
