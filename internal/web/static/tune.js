@@ -220,7 +220,6 @@ export async function stationPage(root, id, selected = 0) {
         : el("p", { class: "fold-body empty-note" }, "Nothing played yet."), true),
     fold("Votes", insight.votes.length ? `${insight.votes.length} · ${plural(nLike, "like", "likes")} · ${plural(nDis, "dislike", "dislikes")} · ${plural(nSkip, "early skip", "early skips")}` : "none",
       voteRows.length ? tableBox(voteRows) : el("p", { class: "fold-body empty-note" }, "No votes yet. Likes and dislikes in the player land here.")),
-    replayFold(id),
     fold("Banned songs", String(insight.banned_songs.length),
       el("div", { style: "padding:0 20px 12px" }, ...(songRows.length ? songRows : [el("p", { class: "empty-note" }, "None.")]))));
   const [header, explanation, artists, ...folds] = page.children;
@@ -234,125 +233,12 @@ export async function stationPage(root, id, selected = 0) {
       if (i === index && i > 0) group[0].open = true;
     });
   }
-  ["Artists", "Recent picks", "Votes", "Replay", "Banned songs"].forEach((label, i) => {
+  ["Artists", "Recent picks", "Votes", "Banned songs"].forEach((label, i) => {
     tabs.append(el("button", { type: "button", onclick: () => select(i) }, label));
   });
   header.after(tabs);
   select(selected);
   root.replaceChildren(page);
-}
-
-// ---------------------------------------------------------------- replay
-
-// The weights the form shows first; "All weights" adds the rest. Names are the server's (radio.Params).
-const REPLAY_MAIN = [
-  ["Votes", [["w_song_up", "Liked song itself"], ["w_song_down", "Disliked song itself"], ["artist_lean", "Lean on the artist"],
-    ["w_up", "Liked-like (sound)"], ["up_floor", "Liked-like reach floor"], ["w_down", "Disliked-like (sound)"], ["down_floor", "Disliked-like reach floor"]]],
-  ["Station", [["adventure", "Adventure"], ["seed_share", "Seed share"], ["w_user", "Account likes"], ["fatigue", "Artist fatigue"]]],
-  ["Similarity", [["w_seed", "Seed tracks"], ["w_artist", "Seed artists"], ["w_style", "Style"]]],
-];
-const VERDICT = { up: "👍", down: "👎", early_skip: "Early skip", played: "Played" };
-
-function replayFold(id) {
-  const { el, api } = ctx;
-  const body = el("div", { class: "fold-body replay" });
-  const d = fold("Replay", "judge weights against your votes", body, false);
-  let defaults = null, knobs = null, inputs = {}, showAll = false;
-  const out = el("div", { class: "replay-out" });
-  const grid = el("div", { class: "replay-groups" });
-  const status = el("span", { class: "fold-meta", style: "margin-left:0" });
-
-  const field = (name, label) => {
-    const value = name in knobs ? knobs[name] : defaults[name];
-    const input = el("input", { type: "number", step: "any", value: String(value), "aria-label": label || name });
-    input.dataset.base = String(value);
-    input.addEventListener("input", () => input.classList.toggle("changed", Number(input.value) !== Number(input.dataset.base)));
-    inputs[name] = input;
-    return el("label", { class: "replay-field", title: name }, el("span", {}, label || name), input);
-  };
-  const renderForm = () => {
-    inputs = {};
-    const shown = new Set();
-    const groups = REPLAY_MAIN.map(([title, fields]) => {
-      fields.forEach(([n]) => shown.add(n));
-      return el("div", { class: "replay-group" }, el("div", { class: "label" }, title), ...fields.map(([n, l]) => field(n, l)));
-    });
-    if (showAll) {
-      const rest = Object.keys(defaults).filter((n) => !shown.has(n)).sort();
-      groups.push(el("div", { class: "replay-group" }, el("div", { class: "label" }, "Everything else"), ...rest.map((n) => field(n))));
-    }
-    grid.replaceChildren(...groups);
-  };
-  const changedWeights = () => {
-    const w = {};
-    for (const [n, input] of Object.entries(inputs)) {
-      if (input.value !== "" && Number(input.value) !== Number(input.dataset.base)) w[n] = Number(input.value);
-    }
-    return w;
-  };
-  const ratio = (r) => (r >= 1 ? "×" + r.toFixed(2) : "×" + r.toFixed(2));
-  const renderReport = (rep) => {
-    const names = rep.variants.map((v) => v.name);
-    const cls = rep.classes;
-    const verdictLine = (v) => {
-      const net = rep.net[v], noise = rep.noise[v];
-      const clear = Math.abs(Math.log(net)) > Math.log(noise);
-      if (!clear) return `no clear difference: ${ratio(net)} is inside the noise band (±${ratio(noise).slice(1)}) of ${rep.judged} judged picks`;
-      const few = rep.judged < 60 ? ` (only ${rep.judged} judged picks: a hint, not a verdict)` : "";
-      return (net > 1 ? `favors what you liked: ${ratio(net)} more than the rest you heard` : `favors what you liked less: ${ratio(net)}`) + few;
-    };
-    const rows = names.map((n, v) => el("tr", {},
-      el("td", { class: "name" }, el("strong", {}, n === "current" ? "Current weights" : n === "changed" ? "Your change" : "Before the vote split"),
-        el("small", {}, v === 0 ? "the baseline" : verdictLine(v))),
-      el("td", { class: "num" }, v === 0 ? "1.00" : rep.net[v].toFixed(2)),
-      ...cls.map((c) => el("td", { class: "num" }, (v === 0 ? "1.00" : c.ratio[v].toFixed(2)) + `  #${c.median_rank[v]}`))));
-    const picks = rep.picks.slice().reverse().map((p) => el("tr", {},
-      el("td", { class: "time" }, new Date(p.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })),
-      el("td", { class: "name" }, trackName(p.track)),
-      el("td", {}, VERDICT[p.verdict]),
-      ...p.prob.map((q, v) => el("td", { class: "num", title: `${(q * 100).toFixed(3)}% chance, ${p.rank[v]} tracks ahead or level` },
-        `${(q * 100).toFixed(2)}%  #${p.rank[v]}`))));
-    out.replaceChildren(
-      el("p", { class: "muted", style: "margin:0" }, `${rep.logged} picks in the last ${Math.round((Date.now() - new Date(rep.since)) / 864e5)} days, ` +
-        `${rep.judged} with a verdict (` + cls.map((c) => `${c.n} ${VERDICT[c.verdict].toLowerCase()}`).join(", ") + `) · ${rep.took_ms} ms` +
-        (rep.missed ? ` · ${rep.missed} the current weights could not have picked` : "")),
-      el("div", { class: "table-wrap" }, table([["Weights"], ["Net", "num"], ...cls.map((c) => [`${VERDICT[c.verdict]} odds · rank`, "num"])], rows)),
-      fold("Every judged pick", `${rep.picks.length}`, el("div", { class: "table-wrap" },
-        table([["When"], ["Track"], ["Verdict"], ...names.map((n) => [n, "num"])], picks)), false, 16));
-  };
-  const run = async () => {
-    status.textContent = "Replaying…";
-    try {
-      const r = await api("POST", `/api/stations/${id}/replay`, defaults ? { weights: changedWeights() } : {});
-      if (!defaults) {
-        defaults = r.defaults;
-        knobs = r.knobs;
-        renderForm();
-      }
-      renderReport(r.report);
-      status.textContent = "";
-    } catch (e) {
-      status.textContent = e.message;
-      if (!defaults) out.replaceChildren(el("p", { class: "empty-note" }, e.message));
-    }
-  };
-  const allSw = sw(false, "Show all weights", (on) => {
-    const keep = changedWeights();
-    showAll = on;
-    renderForm();
-    for (const [n, v] of Object.entries(keep)) if (inputs[n]) { inputs[n].value = String(v); inputs[n].classList.add("changed"); }
-  });
-  body.append(
-    el("p", { class: "muted", style: "max-width:76ch;margin:0" },
-      "Replays this station's log: at every pick you then liked, disliked, skipped early or played through, it rebuilds the " +
-      "station as it was and asks how likely each set of weights was to pick that track. Change a weight and replay: Net above " +
-      "1 means the change favors the tracks you liked over the rest you heard. Nothing is changed or played; it needs votes to say much."),
-    grid,
-    el("div", { class: "acts" }, btn("Replay", run, "lg"), btn("Reset", () => { renderForm(); run(); }, "lg quiet"),
-      el("label", { class: "switch-label" }, allSw, "All weights"), status),
-    out);
-  d.addEventListener("toggle", () => { if (d.open && !defaults) run(); });
-  return d;
 }
 
 // ---------------------------------------------------------------- account page

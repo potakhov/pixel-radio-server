@@ -62,8 +62,8 @@ SERVER_URL=http://localhost:8088 WORKER_TOKEN=devtoken uv run python push.py
   real votes, on a simulated clock (`-every 20m` for an evening's pace), and logs nothing. It reports repeats per 100
   picks (songs already 👍, songs heard before); `-w 'up_self=1,song_fatigue=0'` runs it under other weights.
 - **Judging a weight change against real votes:** `DATA_DIR=<copy dir> go run ./cmd/pixel-radio replay -station ID -v 'mine=w_up=0.7'`
-  (`-sweep` tries every weight at ×0.5 and ×1.5, `-base legacy` replays under the pre-split vote model). It also runs on the
-  tuning page. Read `net` against `noise±`: with a few dozen votes most differences are noise. Weights: `radio.Params`.
+  (`-sweep` tries every weight at ×0.5 and ×1.5, `-base legacy` replays under the pre-split vote model).
+  Read `net` against `noise±`: with a few dozen votes most differences are noise. Weights: `radio.Params`.
 - The recommender exists twice: `analyzer/station.py` (tuning prototype, numpy) and `internal/radio` (production, Go).
   Change the algorithm in the prototype first, judge it with `station.py --seeds …`, then port. Keep weights in step.
 - Embeddings reach the server as raw float16 1280-d plus a PCA projection (`push.py`, 128-d); the server projects at load.
