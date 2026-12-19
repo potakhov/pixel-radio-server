@@ -1,0 +1,10 @@
+# Keeps the workflows' pinned actions current: one pull request a week with every update, to review and merge.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

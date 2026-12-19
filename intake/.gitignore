@@ -1,0 +1,2 @@
+# Downloaded by scripts/Get-TagLib.ps1; the Docker image fetches its own.
+scripts/lib/TagLibSharp.dll
