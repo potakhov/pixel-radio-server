@@ -36,6 +36,7 @@
     <symbol id="i-more" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></g></symbol>
     <symbol id="i-next" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><polyline points="4 11 9 14 4 17"/><line x1="13" y1="14" x2="20" y2="14"/><line x1="4" y1="20" x2="20" y2="20"/></g></symbol>
     <symbol id="i-queue" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="16" y2="6"/><line x1="4" y1="12" x2="16" y2="12"/><line x1="4" y1="18" x2="11" y2="18"/><line x1="18" y1="15" x2="18" y2="21"/><line x1="15" y1="18" x2="21" y2="18"/></g></symbol>
+    <symbol id="i-tune" viewBox="0 0 24 24"><g stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></g></symbol>
   </defs>
 </svg>
 
@@ -75,14 +76,13 @@
 <div id="app" hidden>
   <div class="shell">
     <header class="topbar">
-      <a class="brand" href="#/" aria-label="Pixel Radio, player"><span class="logo" aria-hidden="true"><img src="pixel-listening.webp" alt=""></span><span class="wordmark">Pixel<b>Radio</b></span></a>
-      <nav class="topnav" aria-label="Account">
-        <button id="new-station-sm" class="btn primary new-sm" type="button">+ New</button>
-        <a href="#/library" id="catalog-link" class="navlink full">Library</a>
-        <a href="#/library" class="navlink icon-only" aria-label="Library"><svg width="20" height="20" aria-hidden="true"><use href="#i-disc"/></svg></a>
-        <a href="#/account" id="account-link" class="navlink full">Account &amp; taste</a>
-        <a href="#/account" class="navlink icon-only" aria-label="Account &amp; taste"><svg width="20" height="20" aria-hidden="true"><use href="#i-user"/></svg></a>
-        <button id="logout" class="navlink quiet full" type="button">Sign out</button>
+      <a class="brand wordmark" href="#/" aria-label="Pixel Radio, player">Pixel<b>Radio</b></a>
+      <button class="btn sm" id="resume-view" type="button" hidden>Resume</button>
+      <nav class="topnav" aria-label="Main">
+        <a href="#/stations" class="navlink" aria-label="Stations" title="Stations"><svg width="18" height="18" aria-hidden="true"><use href="#i-radio"/></svg><span>Stations</span></a>
+        <a href="#/playlists" class="navlink" aria-label="Playlists" title="Playlists"><svg width="18" height="18" aria-hidden="true"><use href="#i-list"/></svg><span>Playlists</span></a>
+        <a href="#/library" class="navlink" aria-label="Library" title="Library"><svg width="18" height="18" aria-hidden="true"><use href="#i-disc"/></svg><span>Library</span></a>
+        <a href="#/account" class="navlink user" aria-label="Account &amp; taste" title="Account &amp; taste"><svg width="18" height="18" aria-hidden="true"><use href="#i-user"/></svg></a>
       </nav>
     </header>
 
@@ -98,45 +98,49 @@
         </div>
       </section>
 
-      <!-- stations and playlists: above the player, or beside it on a wide screen (app.css, "side by side") -->
-      <div id="side" class="side">
-      <section id="stations-section" aria-label="Stations" hidden>
-        <div class="sec-head"><h2>Stations</h2><span id="station-count" class="label"></span>
-          <span class="sec-acts"><button id="stations-more" class="btn sm quiet" type="button" hidden></button><button id="station-new" class="btn sm" type="button" aria-label="New station" title="New station"><svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg><span class="sec-new-label">New station</span></button></span></div>
+      <section id="stations-section" hidden>
+        <div class="page-head">
+          <div><span class="label">Radio</span><h1>Stations</h1></div>
+          <button id="station-new" class="btn primary" type="button"><svg width="18" height="18" aria-hidden="true"><use href="#i-plus"/></svg>New station</button>
+        </div>
         <div id="stations" class="tiles"></div>
       </section>
-
-      <section id="playlists-section" aria-label="Playlists" hidden>
-        <div class="sec-head"><h2>Playlists</h2><span id="playlist-count" class="label"></span>
-          <span class="sec-acts"><button id="playlists-more" class="btn sm quiet" type="button" hidden></button><button id="playlist-new" class="btn sm" type="button" aria-label="New playlist" title="New playlist"><svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg><span class="sec-new-label">New playlist</span></button></span></div>
-        <div id="playlists" class="tiles"></div>
+      <section id="playlists-section" hidden>
+        <div class="page-head">
+          <div><span class="label">Your collection</span><h1>Playlists</h1></div>
+          <button id="playlist-new" class="btn primary" type="button"><svg width="18" height="18" aria-hidden="true"><use href="#i-plus"/></svg>New playlist</button>
+        </div>
+        <div id="playlists"></div>
       </section>
-      </div>
 
       <div id="player" class="view" hidden>
-        <section class="panel nowplaying" aria-label="Now playing">
-          <img id="np-pixel" class="pixel-peek" src="pixel-napping.webp" alt="" aria-hidden="true">
-          <div class="np-top">
-            <span id="air" class="air">PAUSED</span>
-            <span id="station-name" class="np-station"></span>
-            <span id="pl-mode" class="mode-chip" hidden></span>
-            <span class="np-actions">
-              <button id="add-current" class="btn" type="button" hidden><svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg>Add to playlist</button>
-              <a id="tune-link" class="btn" href="#">Tuning</a>
-              <button id="edit-station" class="btn" type="button">Edit station</button>
-              <button id="edit-playlist" class="btn" type="button" hidden>Edit playlist</button>
-              <button id="save-queue" class="btn" type="button" hidden><svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg>Save as playlist</button>
-            </span>
+        <section class="nowplaying" aria-label="Now playing">
+          <div class="sleeve">
+            <button type="button" class="art-wrap" aria-label="Open album" disabled>
+              <img id="art" alt="" hidden>
+              <span id="art-fallback" class="art-fallback"><svg width="88" height="88" aria-hidden="true"><use href="#i-disc"/></svg></span>
+            </button>
+            <div class="np-meta">
+              <div class="np-top">
+                <img id="np-pixel" src="pixel-napping.webp" alt="">
+                <div class="source">
+                  <span id="air" class="air">Paused</span>
+                  <a id="source-link" href="#/stations"><span id="station-name"></span><svg width="16" height="16" aria-hidden="true"><use href="#i-chev"/></svg></a>
+                </div>
+                <a id="tune-link" href="#"><svg width="18" height="18" aria-hidden="true"><use href="#i-tune"/></svg><span>Tuning</span></a>
+              </div>
+              <h1 id="title">—</h1>
+              <p id="credit" hidden></p>
+              <h2><a id="artist"></a></h2>
+              <p class="muted"><button type="button" id="album"></button><span id="metadata"></span></p>
+              <div class="np-actions">
+                <button id="add-current" class="btn" type="button" aria-label="Add to playlist" title="Add to playlist" hidden><svg width="18" height="18" aria-hidden="true"><use href="#i-plus"/></svg><span>Add to playlist</span></button>
+                <button id="more-current" type="button" aria-label="More actions" title="More actions" aria-haspopup="menu"><svg width="21" height="21" aria-hidden="true"><use href="#i-more"/></svg></button>
+              </div>
+              <span id="pl-mode" class="mode-chip" hidden></span>
+            </div>
           </div>
-
-          <div class="art-wrap"><img id="art" alt="" hidden><div id="art-fallback" class="art-fallback">Album art</div></div>
-
-          <div class="np-meta">
-            <span id="bucket" class="label"></span>
-            <h2 id="title" class="display np-title">—</h2>
-            <p id="artist" class="np-artist"></p>
-            <p id="album" class="muted">Press play to start the station.</p>
-
+          <div class="deck">
             <div class="progress">
               <span id="t-cur" class="mono">0:00</span>
               <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
@@ -144,6 +148,7 @@
             </div>
 
             <div class="transport">
+              <div id="next" hidden><svg width="18" height="18" aria-hidden="true"><use href="#i-next"/></svg><div><span class="label">Up next</span><p id="next-text"></p></div></div>
               <div class="controls">
                 <button id="down" class="round" type="button" aria-label="Thumbs down" aria-pressed="false" title="Not for this station (−)"><svg width="22" height="22" aria-hidden="true"><use href="#i-down"/></svg></button>
                 <button id="play" class="round play" type="button" aria-label="Play" title="Play / pause (Space)">
@@ -156,11 +161,8 @@
               <label class="volume">
                 <svg width="18" height="18" aria-hidden="true" style="color: var(--muted)"><use href="#i-vol"/></svg>
                 <input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
-                <span id="vol-val" class="mono">100</span>
               </label>
             </div>
-
-            <p id="next" class="next-box" hidden><span class="label">Next</span><span id="next-text"></span></p>
             <p id="status" class="muted small" role="status"></p>
             <div id="suggest" class="suggest" hidden>
               <span id="suggest-text"></span>
@@ -170,55 +172,81 @@
           </div>
         </section>
 
-        <section id="pl-panel" class="pl-panel" aria-label="Playlist" hidden>
-          <div class="pl-head">
-            <span id="pl-title" class="fold-title"></span><span id="pl-meta" class="fold-meta"></span>
-            <span class="spacer"></span>
-            <input id="pl-find" type="search" placeholder="Find in playlist" aria-label="Find in playlist">
-            <a class="btn sm" href="#/library"><svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg>Add songs</a>
+        <div id="station-stack">
+          <div class="tabs" role="group" aria-label="Station details">
+            <button type="button" aria-pressed="true" aria-controls="why-panel">Why this track</button>
+            <button type="button" aria-pressed="false" aria-controls="mix-panel">Station mix</button>
+            <button type="button" aria-pressed="false" aria-controls="played-panel">Played</button>
           </div>
-          <ol id="pl-rows" class="pl-rows"></ol>
-          <div class="pl-foot"><span>DRAG TO REORDER · CLICK A SONG TO PLAY FROM THERE</span><span>LOOPS AT THE END</span></div>
-        </section>
-
-        <div id="station-stack" class="stack">
-          <details id="why-box" class="fold">
-            <summary><svg class="chev" width="16" height="16" aria-hidden="true" style="color: var(--muted)"><use href="#i-chev"/></svg><span class="fold-title">Why this track</span><span id="why-sum" class="fold-meta"></span></summary>
-            <div class="fold-body why-body">
-              <div id="why" class="meters"></div>
-              <div class="why-actions" role="group" aria-label="Never play">
-                <span class="label">Never play</span>
-                <span>This song</span>
-                <span class="never"><button id="ban-song" type="button" aria-label="Never play this song on this station">this station</button><button id="ban-song-all" type="button" aria-label="Never play this song anywhere">anywhere</button></span>
-                <span>This artist</span>
-                <span class="never"><button id="ban" type="button" aria-label="Never play this artist on this station">this station</button><button id="ban-all" type="button" aria-label="Never play this artist anywhere">anywhere</button></span>
+          <section id="why-panel">
+            <p class="muted small" id="why-empty">Play a new track to see how it was chosen.</p>
+            <details id="why-box" hidden>
+              <summary><svg width="18" height="18" aria-hidden="true"><use href="#i-radio"/></svg><strong id="bucket"></strong><span id="why-sum"></span><span class="see">See details <svg width="16" height="16" aria-hidden="true"><use href="#i-chev"/></svg></span></summary>
+              <div class="fold-body why-body">
+                <div id="why" class="meters"></div>
+                <div class="why-actions" role="group" aria-label="Never play">
+                  <span class="label">Never play</span>
+                  <span>This song</span>
+                  <span class="never"><button id="ban-song" type="button" aria-label="Never play this song on this station">this station</button><button id="ban-song-all" type="button" aria-label="Never play this song anywhere">anywhere</button></span>
+                  <span>This artist</span>
+                  <span class="never"><button id="ban" type="button" aria-label="Never play this artist on this station">this station</button><button id="ban-all" type="button" aria-label="Never play this artist anywhere">anywhere</button></span>
+                </div>
               </div>
-            </div>
-          </details>
-
-          <details class="fold">
-            <summary><svg class="chev" width="16" height="16" aria-hidden="true" style="color: var(--muted)"><use href="#i-chev"/></svg><span class="fold-title">Station mix</span><span id="mix-sum" class="fold-meta"></span></summary>
+            </details>
+          </section>
+          <section id="mix-panel" hidden>
             <div class="fold-body mix">
               <label class="slider">
                 <span class="row"><span>Adventure</span><span id="adventure-val" class="mono"></span></span>
                 <input id="adventure" type="range" min="0" max="1" step="0.05">
-                <span class="ends"><span>STAY CLOSE</span><span>ROAM</span></span>
+                <span class="ends"><span>Stay close</span><span>Roam</span></span>
               </label>
               <label class="slider">
                 <span class="row"><span>Seed artists share</span><span id="seed-share-val" class="mono"></span></span>
                 <input id="seed-share" type="range" min="0" max="1" step="0.05">
                 <span class="ends"><span>0%</span><span>100%</span></span>
               </label>
-              <label class="switch-label"><input id="live" type="checkbox" role="switch" class="sw"> Allow live recordings</label>
+              <div>
+                <label class="switch-label">Live recordings <input id="live" type="checkbox" role="switch" class="sw"></label>
+                <span class="muted small" id="live-description"></span>
+              </div>
             </div>
-          </details>
-
-          <details class="fold">
-            <summary><svg class="chev" width="16" height="16" aria-hidden="true" style="color: var(--muted)"><use href="#i-chev"/></svg><span class="fold-title">Played</span><span id="played-sum" class="fold-meta"></span></summary>
+            <div class="mix-footer">
+              <span id="mix-sum" class="muted small" role="status"></span>
+              <button type="button" class="navlink quiet" id="mix-reset">Reset to defaults</button>
+            </div>
+          </section>
+          <section id="played-panel" hidden>
+            <p id="played-sum" class="muted small"></p>
             <ol id="history" class="played"></ol>
-          </details>
+          </section>
         </div>
       </div>
+      <section id="pl-panel" class="pl-panel" aria-label="Playlist" hidden>
+        <a class="back" href="#/playlists">← Playlists</a>
+        <div class="list-hero">
+          <div id="pl-cover"></div>
+          <div>
+            <span id="pl-kind" class="label"></span>
+            <h1 id="pl-title"></h1>
+            <p id="pl-meta" class="muted"></p>
+            <div class="act-row">
+              <button class="btn primary" id="pl-play" type="button"><svg width="18" height="18" aria-hidden="true"><use href="#i-play"/></svg>Play</button>
+              <button class="btn" id="pl-shuffle" type="button"><svg width="18" height="18" aria-hidden="true"><use href="#i-shuffle"/></svg>Shuffle</button>
+              <button id="edit-playlist" class="btn" type="button">Edit playlist</button>
+              <button id="save-queue" class="btn" type="button">Save as playlist</button>
+            </div>
+          </div>
+        </div>
+        <div class="pl-head">
+          <h2>Tracks</h2>
+          <span class="spacer"></span>
+          <input id="pl-find" type="search" placeholder="Find in playlist" aria-label="Find in playlist">
+          <a class="btn sm" href="#/library"><svg width="16" height="16" aria-hidden="true"><use href="#i-plus"/></svg>Add songs</a>
+        </div>
+        <ol id="pl-rows" class="pl-rows"></ol>
+        <div class="pl-foot"><span>Drag to reorder · Select a song to play from there</span><span id="pl-end"></span></div>
+      </section>
     </div>
 
     <div id="tune" hidden></div>
@@ -228,9 +256,20 @@
   </div>
 
   <div id="mini" class="mini" hidden>
-    <div class="mini-text"><strong id="mini-title"></strong><span id="mini-artist"></span></div>
-    <button id="mini-play" class="round sm" type="button" aria-label="Play / pause"><svg width="18" height="18" aria-hidden="true"><use href="#i-pause"/></svg></button>
-    <button id="mini-skip" class="round sm" type="button" aria-label="Skip"><svg width="18" height="18" aria-hidden="true"><use href="#i-skip"/></svg></button>
+    <div class="mini-inner">
+      <button class="mini-text" type="button" aria-label="Return to player" title="Return to player">
+        <img id="mini-art" alt="" hidden>
+        <span><strong id="mini-title"></strong><span id="mini-artist"></span></span><svg width="16" height="16" aria-hidden="true"><use href="#i-chev"/></svg>
+      </button>
+      <div class="progress">
+        <span class="mono" id="mini-cur">0:00</span>
+        <input id="mini-seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
+        <span class="mono" id="mini-dur">0:00</span>
+      </div>
+      <button id="mini-play" class="round sm" type="button" aria-label="Play / pause"><svg width="18" height="18" aria-hidden="true"><use href="#i-pause"/></svg></button>
+      <button id="mini-skip" class="round sm" type="button" aria-label="Skip"><svg width="18" height="18" aria-hidden="true"><use href="#i-skip"/></svg></button>
+      <label class="volume"><svg width="18" height="18" aria-hidden="true"><use href="#i-vol"/></svg><input id="mini-volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume"></label>
+    </div>
   </div>
 </div>
 

@@ -99,7 +99,6 @@ function ensureAudio() {
   master = ctx.createGain();
   master.gain.value = Number(store.get("volume") ?? 1);
   $("#volume").value = master.gain.value;
-  $("#vol-val").textContent = String(Math.round(master.gain.value * 100));
   master.connect(ctx.destination);
   decks = [new Deck(), new Deck()];
   for (const d of decks) {
@@ -140,9 +139,7 @@ function onTime(deck) {
   if (!current || current.deck !== deck) return;
   const el = deck.el;
   if (!seeking && isFinite(el.duration)) {
-    $("#seek").value = Math.round((el.currentTime / el.duration) * 1000);
-    $("#t-cur").textContent = fmt(el.currentTime);
-    $("#t-dur").textContent = fmt(el.duration);
+    updateProgress(el.currentTime, el.duration);
   }
   if ("setPositionState" in navigator.mediaSession && isFinite(el.duration)) {
     try { navigator.mediaSession.setPositionState({ duration: el.duration, position: el.currentTime, playbackRate: 1 }); } catch {}
@@ -328,9 +325,6 @@ async function openStation(st, autoplay) {
   const r = !autoplay && loadResume(st.id);
   if (r) restoreStation(r);
   renderNow();
-  if (r && current) {
-    try { $("#t-cur").textContent = fmt(current.deck.el.currentTime || 0); } catch {}
-  }
   if (autoplay) {
     ensureAudio();
     await fetchNext();
@@ -476,6 +470,7 @@ function queueEnded() {
   if (queueInfo) queueInfo = { ...queueInfo, songs: 0 };
   store.set("station", "");
   if (location.hash === `#/playlist/${id}`) history.replaceState(null, "", "#/");
+  if (view === "playlist" && preview?.id === id) go("#/playlists");
   api("DELETE", "/api/queue").catch(() => {});
   renderStations();
   renderStation();
@@ -591,9 +586,11 @@ async function toggleShuffle() {
 // After the playlist changed (songs added, removed, moved; from here or the library): its songs again.
 async function refreshPlaylist(id, added) {
   loadPlaylists();
+  if (preview?.id === id && view === "playlist") previewPlaylist(id);
   if (!pl || pl.id !== id) return;
   let data;
   try { data = await api("GET", `/api/playlists/${id}`); } catch { return; }
+  if (pl?.id !== id) return;
   const shuffle = pl.shuffle;
   const before = isQueue() ? { ids: plOrder.map((i) => pl.tracks[i].track_id), at: plAt } : null;
   pl = { ...data, shuffle };
@@ -616,18 +613,59 @@ function playlistMosaic(p) {
     ...ids.map((id) => el("img", { src: `/api/tracks/${encodeURIComponent(id)}/cover?w=160`, alt: "", loading: "lazy" })));
 }
 
-let dragItem = null;
+// Browsing and editing a list must not replace the active decks or queue.
+let preview = null;
+const isActiveList = (list) => list && list.id === pl?.id;
+const displayedList = () => view === "playlist" ? preview : view === "player" ? pl : null;
+
+async function previewPlaylist(id) {
+  try {
+    const data = await api("GET", `/api/playlists/${id}`);
+    if (view !== "playlist" || location.hash !== `#/playlists/${id}`) return;
+    preview = data;
+    renderPlaylistPanel();
+  } catch (e) {
+    if (location.hash === `#/playlists/${id}`) { go("#/playlists"); library.toast(e.message); }
+  }
+}
+
+async function playListSelection(index, shuffle) {
+  const list = displayedList();
+  if (!list) return;
+  ensureAudio();
+  if (shuffle !== undefined && list.shuffle !== shuffle) {
+    try { await api("PATCH", `/api/playlists/${list.id}`, { shuffle }); }
+    catch (e) { library.toast(e.message); return; }
+    list.shuffle = shuffle;
+  }
+  if (index !== undefined && isActiveList(list)) return playFrom(index);
+  if (shuffle !== undefined) {
+    const available = list.tracks.flatMap((t, i) => t.track_id ? [i] : []);
+    index = available[shuffle ? Math.floor(Math.random() * available.length) : 0];
+  }
+  return openPlaylist(list.id, true, index);
+}
 
 function renderPlaylistPanel() {
   const panel = $("#pl-panel");
-  panel.hidden = view !== "player" || !pl;
+  const pl = displayedList();
+  panel.hidden = !pl;
   if (!pl) return;
+  const queueMode = pl.kind === "queue";
+  $("#pl-kind").textContent = queueMode ? "Queue" : "Playlist";
+  $("#pl-end").textContent = queueMode ? "Stops at the end" : "Loops at the end";
+  $("#edit-playlist").hidden = queueMode;
+  $("#save-queue").hidden = !queueMode;
+  $("#pl-play").disabled = $("#pl-shuffle").disabled = !pl.tracks.some(t => t.track_id);
+  $("#pl-cover").replaceChildren(playlistMosaic({ covers: pl.tracks.map(t => t.track_id).filter(Boolean).slice(0, 4) }));
   $("#pl-title").textContent = pl.name;
   const n = pl.tracks.filter((t) => t.track_id).length;
-  const secs = pl.tracks.reduce((s, t) => s + (t.duration || 0), 0);
-  $("#pl-meta").textContent = `${n} ${n === 1 ? "SONG" : "SONGS"}${secs ? ` · ${Math.floor(secs / 3600)} H ${Math.round(secs % 3600 / 60)} MIN` : ""}`;
+  const minutes = Math.round(pl.tracks.reduce((s, t) => s + (t.duration || 0), 0) / 60);
+  const hours = Math.floor(minutes / 60);
+  const duration = minutes ? ` · ${hours ? hours + " h " : ""}${minutes % 60} min` : "";
+  $("#pl-meta").textContent = `${n} ${n === 1 ? "song" : "songs"}${duration}`;
   const q = $("#pl-find").value.trim().toLowerCase();
-  const curId = current && current.pick.plIndex !== undefined ? current.pick.track_id : null;
+  const curId = isActiveList(pl) && current && current.pick.plIndex !== undefined ? current.pick.track_id : null;
   const groups = new Map(pl.artists.map((a) => [a.id, a]));
   const rows = [];
   let lastItem = null, shownLive = false;
@@ -652,7 +690,7 @@ function renderPlaylistPanel() {
       class: `pl-row${isCur ? " current" : ""}${t.missing ? " missing" : ""}${t.live ? " sub" : ""}`,
       draggable: t.live || t.missing ? "false" : "true", "data-item": String(t.item), "data-index": String(i),
       title: t.missing ? "This song is no longer in the library" : t.replaced ? "Playing the copy from the release that replaced it" : "",
-      onclick: (ev) => { if (!ev.target.closest("button") && !t.missing) playFrom(i); },
+      onclick: (ev) => { if (!ev.target.closest("button") && !t.missing) playListSelection(i); },
     },
     el("span", { class: "grip" }, t.live || t.missing ? null : svgUse("i-grip", 16)),
     el("span", { class: "no" }, isCur && isPlaying() ? el("span", { class: "bars", style: "margin:0 0 0 auto" }, el("i"), el("i"), el("i"), el("i")) : String(i + 1)),
@@ -670,26 +708,25 @@ function renderPlaylistPanel() {
   list.scrollTop = keep;
 }
 
-function scrollToCurrent() {
-  const c = $("#pl-rows .current");
-  if (c) c.scrollIntoView({ block: "nearest" });
-}
-
 async function removeRow(item) {
-  try { await api("DELETE", `/api/playlists/${pl.id}/items/${item}`); } catch (e) { setStatus(e.message); return; }
+  const pl = displayedList();
+  try { await api("DELETE", `/api/playlists/${pl.id}/items/${item}`); } catch (e) { library.toast(e.message); return; }
   refreshPlaylist(pl.id);
 }
 async function hideSong(item, trackId) {
-  try { await api("DELETE", `/api/playlists/${pl.id}/items/${item}?track=${encodeURIComponent(trackId)}`); } catch (e) { setStatus(e.message); return; }
+  const pl = displayedList();
+  try { await api("DELETE", `/api/playlists/${pl.id}/items/${item}?track=${encodeURIComponent(trackId)}`); } catch (e) { library.toast(e.message); return; }
   refreshPlaylist(pl.id);
 }
 async function freezeRow(item) {
-  try { await api("POST", `/api/playlists/${pl.id}/items/${item}/freeze`); } catch (e) { setStatus(e.message); return; }
+  const pl = displayedList();
+  try { await api("POST", `/api/playlists/${pl.id}/items/${item}/freeze`); } catch (e) { library.toast(e.message); return; }
   refreshPlaylist(pl.id);
 }
 
 // Drag a row (or a live artist's header) onto another to move it there.
 function wirePlaylistDrag() {
+  let dragItem = null;
   const list = $("#pl-rows");
   const target = (ev) => ev.target.closest(".pl-row[data-item], .pl-group[data-item]");
   list.addEventListener("dragstart", (ev) => {
@@ -715,6 +752,7 @@ function wirePlaylistDrag() {
     clear();
     if (!r || dragItem === null) return;
     ev.preventDefault();
+    const pl = displayedList();
     const moving = dragItem;
     dragItem = null;
     const before = ev.clientY < r.getBoundingClientRect().top + r.offsetHeight / 2;
@@ -727,7 +765,7 @@ function wirePlaylistDrag() {
     const rest = items.filter((x) => x !== moving);
     k = rest.indexOf(onto);
     const after = before ? (k > 0 ? rest[k - 1] : 0) : onto;
-    try { await api("POST", `/api/playlists/${pl.id}/items/${moving}/move`, { after }); } catch (e) { setStatus(e.message); return; }
+    try { await api("POST", `/api/playlists/${pl.id}/items/${moving}/move`, { after }); } catch (e) { library.toast(e.message); return; }
     refreshPlaylist(pl.id);
   });
 }
@@ -741,7 +779,7 @@ function openPlaylistDialog(p) {
   $("#pd-name").value = p && !(saving && p.name === "Queue") ? p.name : "";
   $("#pd-delete").hidden = !p || saving;
   $("#pd-error").textContent = "";
-  $("#playlist-dialog").showModal();
+  showEditor($("#playlist-dialog"));
   $("#pd-name").focus();
 }
 
@@ -757,15 +795,17 @@ async function savePlaylistDialog(ev) {
       library.toast(`Saved as ${p.name}`);
     } else if (editingPl) {
       await api("PATCH", `/api/playlists/${editingPl.id}`, { name });
+      if (preview?.id === editingPl.id) preview.name = name;
       if (pl && pl.id === editingPl.id) { pl.name = name; renderStation(); renderPlaylistPanel(); }
       $("#playlist-dialog").close();
+      renderPlaylistPanel();
+      renderMini();
       loadPlaylists();
     } else {
       const p = await api("POST", "/api/playlists", { name });
       $("#playlist-dialog").close();
       await loadPlaylists();
-      go(`#/playlist/${p.id}`);
-      await openPlaylist(p.id, false);
+      go(`#/playlists/${p.id}`);
     }
   } catch (e) { $("#pd-error").textContent = e.message; }
 }
@@ -777,6 +817,7 @@ async function deletePlaylist() {
     $("#playlist-dialog").close();
     if (pl && pl.id === editingPl.id) { if (ctx) stopAll(); pl = null; renderNow(); }
     await loadPlaylists();
+    if (view === "playlist") go("#/playlists");
     renderStation();
     renderPlaylistPanel();
   } catch (e) { $("#pd-error").textContent = e.message; }
@@ -851,110 +892,62 @@ const presets = () => [...stations].sort((a, b) => a.id - b.id);
 const presetNum = (st) => pad2(presets().findIndex((s) => s.id === st.id) + 1);
 
 function renderStations() {
-  const list = presets();
-  const none = list.length === 0;
-  $("#empty").hidden = view !== "player" || !none || playlists.length > 0 || !booted;
-  $("#stations-section").hidden = view !== "player" || (none && !playlists.length);
-  $("#station-count").textContent = `${list.length} ${list.length === 1 ? "PRESET" : "PRESETS"}`;
-  renderPlaylistTiles();
-  const tiles = list.map((st, i) => {
-    const on = !pl && !!station && st.id === station.id;
-    return el("button", {
-      type: "button", class: "tile", "aria-pressed": String(on), onclick: () => {
+  const idle = view === "player" && !station && !pl && booted;
+  const first = idle && !stations.length && !playlists.length && !queueInfo?.songs;
+  $("#empty").hidden = !first;
+  $("#stations-section").hidden = view !== "stations" && !(idle && stations.length);
+  $("#playlists-section").hidden = view !== "playlists" && !(idle && !first && !stations.length);
+  if (!$("#stations-section").hidden) {
+    const cards = presets().map((st, i) => {
+      const on = station?.id === st.id;
+      const play = el("button", { type: "button", class: "btn", onclick: () => {
         go(`#/station/${st.id}`);
-        if (!station || station.id !== st.id || !current) openStation(st, true);
-      },
-    },
-    el("span", { class: "tile-top" }, el("span", { class: "num" }, pad2(i + 1)),
-      on && isPlaying() ? el("span", { class: "bars", "aria-label": "Playing" }, el("i"), el("i"), el("i"), el("i")) : null),
-    el("span", { class: "name" }, st.name),
-    el("span", { class: "seeds" }, st.seeds.join(" · ")));
-  });
-  // a first station gets the big dashed tile; after that, New sits in the heading
-  const add = list.length ? [] : [el("button", { type: "button", class: "tile-new", onclick: () => openDialog(null) }, svgUse("i-plus", 18), "New station")];
-  $("#stations").replaceChildren(...tiles, ...add);
-  foldTiles("stations", 2);
-  publishState(); // the apps' Stations menus follow the list
+        if (!on || !current) openStation(st, true);
+      } }, svgUse(on && current ? "i-radio" : "i-play", 16), on && current ? "Player" : "Play");
+      return el("section", { class: "card preset" },
+        el("div", { class: "tile-top" }, el("span", { class: "label" }, "Preset " + pad2(i + 1)),
+          on && current ? el("span", { class: "air" + (isPlaying() ? " on" : "") }, isPlaying() ? "On air" : "Paused") : null),
+        el("h2", {}, st.name), el("p", { class: "muted" }, st.seeds.join(" · ")),
+        el("div", { class: "act-row" }, play,
+          el("a", { class: "btn", href: `#/station/${st.id}/tune` }, svgUse("i-tune", 16), "Tuning"),
+          el("button", { type: "button", class: "navlink quiet", onclick: () => openDialog(st) }, "Edit")));
+    });
+    $("#stations").replaceChildren(...cards);
+  }
+  renderPlaylistTiles();
+  publishState();
 }
 
 function renderPlaylistTiles() {
-  const qOn = isQueue();
-  const showQueue = !!queueInfo && (queueInfo.songs > 0 || qOn);
-  $("#playlists-section").hidden = view !== "player" || (!playlists.length && !stations.length && !showQueue);
-  $("#playlist-count").textContent = `${playlists.length} ${playlists.length === 1 ? "PLAYLIST" : "PLAYLISTS"}`;
-  // the queue first, while it has songs to play
-  const qTile = showQueue ? el("button", {
-    type: "button", class: "tile pl", "aria-pressed": String(qOn), onclick: () => {
-      go(`#/playlist/${queueInfo.id}`);
-      if (!qOn || !current) openPlaylist(queueInfo.id, true);
-    },
-  },
-  playlistMosaic(queueInfo),
-  el("span", { class: "grow" }, el("span", { class: "kind-mark" }, "Queue"), el("span", { class: "name" }, queueInfo.name),
-    el("span", { class: "seeds" }, `${queueInfo.songs} ${queueInfo.songs === 1 ? "song" : "songs"}`)),
-  qOn && isPlaying() ? el("span", { class: "bars", "aria-label": "Playing" }, el("i"), el("i"), el("i"), el("i")) : null) : null;
-  const tiles = playlists.map((p) => {
-    const on = !!pl && pl.id === p.id;
-    return el("button", {
-      type: "button", class: "tile pl", "aria-pressed": String(on), onclick: () => {
-        go(`#/playlist/${p.id}`);
-        if (!pl || pl.id !== p.id || !current) openPlaylist(p.id, true);
-      },
-    },
-    playlistMosaic(p),
-    el("span", { class: "grow" }, el("span", { class: "kind-mark" }, "Playlist"), el("span", { class: "name" }, p.name),
-      el("span", { class: "seeds" }, `${p.songs} ${p.songs === 1 ? "song" : "songs"}`)),
-    on && isPlaying() ? el("span", { class: "bars", "aria-label": "Playing" }, el("i"), el("i"), el("i"), el("i")) : null);
-  });
-  const all = [...(qTile ? [qTile] : []), ...tiles];
-  const add = all.length ? [] : [el("button", { type: "button", class: "tile-new", onclick: () => openPlaylistDialog(null) }, svgUse("i-plus", 18), "New playlist")];
-  $("#playlists").replaceChildren(...all, ...add);
-  foldTiles("playlists", 1);
-}
-
-// Stations and playlists fold to a few rows (stations 2, playlists 1) so that Now playing stays in a desktop window
-// without scrolling; "Show all N" opens the rest, remembered per section. The tile that's on air always shows: when it
-// is past the fold it takes the last place. Rows follow the grid's column count, so this runs again on a resize. On a
-// phone-sized screen the tiles are one scrolling strip (app.css) and don't fold.
-const narrow = window.matchMedia("(max-width: 760px)");
-// On a phone-sized screen the tiles are a sideways strip; a mouse wheel scrolls it sideways (until an end, then the
-// page), since only a touch screen can swipe it.
-function stripWheel(e) {
-  const g = e.currentTarget, max = g.scrollWidth - g.clientWidth;
-  if (!narrow.matches || max <= 0 || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
-  if ((e.deltaY < 0 && g.scrollLeft <= 0) || (e.deltaY > 0 && g.scrollLeft >= max - 1)) return;
-  g.scrollLeft += e.deltaY;
-  e.preventDefault();
-}
-const wide = window.matchMedia("(min-width: 1100px)");
-const sideBySide = () => wide.matches && !$("#player").hidden; // app.css, "side by side": a column that never folds
-function foldTiles(id, rows) {
-  const grid = $(`#${id}`), more = $(`#${id}-more`);
-  const tiles = [...grid.children].filter((t) => t.classList.contains("tile"));
-  const cols = grid.clientWidth ? getComputedStyle(grid).gridTemplateColumns.split(" ").length : 0;
-  const limit = cols * rows;
-  const open = store.get(`fold-${id}`) === "open";
-  const folds = !narrow.matches && !sideBySide() && limit > 0 && tiles.length > limit;
-  const on = tiles.findIndex((t) => t.getAttribute("aria-pressed") === "true");
-  tiles.forEach((t, i) => {
-    t.hidden = folds && !open && i >= limit - (on >= limit ? 1 : 0) && i !== on;
-  });
-  more.hidden = !folds;
-  more.textContent = open ? "Show fewer" : `Show all ${tiles.length}`;
+  if ($("#playlists-section").hidden) return;
+  const row = (p) => el("div", { class: "tile pl" },
+    el("a", { class: "list-link", href: `#/playlists/${p.id}` }, playlistMosaic(p),
+      el("span", { class: "grow" }, el("strong", { class: "name" }, p.name),
+        el("span", { class: "muted small" }, `${p.songs} ${p.songs === 1 ? "song" : "songs"}`))),
+    el("button", { type: "button", class: "round", "aria-label": "Play " + p.name, onclick: () => {
+      go(`#/playlist/${p.id}`);
+      if (pl?.id !== p.id || !current) openPlaylist(p.id, true);
+      else if (!isPlaying()) $("#play").click();
+    } }, svgUse(pl?.id === p.id && isPlaying() ? "i-radio" : "i-play", 18)));
+  $("#playlists").replaceChildren(
+    ...(queueInfo && (queueInfo.songs || isQueue()) ? [el("h2", {}, "Queue"), row(queueInfo)] : []),
+    el("h2", {}, "Saved playlists"), ...playlists.map(row),
+    ...(!playlists.length ? [el("p", { class: "muted" }, "Add songs from the library or save your queue as a playlist.")] : []));
 }
 
 function renderStation() {
   $("#player").hidden = view !== "player" || (!station && !pl);
   const isPl = !!pl;
   $("#station-stack").hidden = isPl;
-  $("#tune-link").hidden = isPl;
-  $("#edit-station").hidden = isPl;
-  $("#edit-playlist").hidden = !isPl || isQueue();
-  $("#save-queue").hidden = !isQueue();
-  $("#add-current").hidden = isPl || !current;
+  $("#source-link").href = isPl ? "#/playlists" : "#/stations";
+  $("#tune-link").replaceChildren(svgUse(isPl ? "i-list" : "i-tune", 18), el("span", {}, isPl ? "Track list" : "Tuning"));
+  $("#tune-link").title = isPl ? "Track list" : "Tuning";
+  $("#tune-link").setAttribute("aria-label", $("#tune-link").title);
+  $("#add-current").hidden = !current;
   $("#pl-mode").hidden = !isPl;
   renderPlaylistPanel();
   if (isPl) {
+    $("#tune-link").href = `#/playlists/${pl.id}`;
     $("#station-name").replaceChildren(svgUse("i-list", 15), " ", isQueue() ? `Queue · ${pl.name}` : pl.name);
     $("#pl-mode").replaceChildren(...(pl.shuffle ? [svgUse("i-shuffle", 13), "Shuffle"] : ["In order"]),
       ...(isQueue() ? [] : [" · ", svgUse("i-repeat", 13), "Loop"]));
@@ -974,24 +967,34 @@ function renderMix() {
   const k = station.knobs;
   $("#adventure-val").textContent = Number(k.adventure).toFixed(2);
   $("#seed-share-val").textContent = `${Math.round(k.seed_share * 100)}%`;
-  $("#mix-sum").textContent = `adventure ${Number(k.adventure).toFixed(2)} · seeds ${Math.round(k.seed_share * 100)}% · live ${k.live ? "on" : "off"}`;
+  $("#live-description").textContent = k.live ? "Includes live performances." : "Studio recordings only.";
+  $("#mix-sum").textContent = "Changes apply to upcoming tracks on " + station.name + ".";
+  for (const input of document.querySelectorAll(".mix input[type=range]")) paintSlider(input);
 }
 
 function renderNow() {
   const p = current && current.pick;
-  // an album page open in the library marks the song playing
   for (const li of document.querySelectorAll(".trk li.song")) li.classList.toggle("cur", !!p && li.dataset.track === p.track_id);
-  $("#title").textContent = p ? p.title : "—";
-  $("#artist").textContent = p ? p.artist : "";
-  $("#album").textContent = p ? [p.album, p.year, p.styles && p.styles[0]].filter(Boolean).join(" · ") : "Press play to start the station.";
-  const bucketLabel = { seed: "FROM YOUR SEED ARTISTS", explore: "EXPLORING NEARBY", wildcard: "WILD CARD · LINKED BY LISTENERS" };
-  if (p && p.plIndex !== undefined) {
-    $("#bucket").textContent = `SONG ${p.plIndex + 1} OF ${pl ? pl.tracks.length : "?"}${p.replaced ? " · FROM THE RELEASE THAT REPLACED IT" : ""}`;
-  } else {
-    $("#bucket").textContent = p && p.why ? (bucketLabel[p.why.bucket] || "") : "";
-  }
-  $("#add-current").hidden = !!pl || !p;
-  if (!p) $("#album").textContent = pl ? "Press play to start the playlist." : "Press play to start the station.";
+  // Only split a trailing feature credit. Keep the original string in Media Session and the window title.
+  const credit = p?.title?.match(/^(.+?)\s+[([]((?:feat\.?|ft\.?|featuring)\s+[^()[\]]+)[)\]]$/i);
+  $("#title").textContent = credit ? credit[1] : p?.title || (pl || station)?.name || "—";
+  $("#title").classList.toggle("long", $("#title").textContent.length > 32);
+  $("#credit").hidden = !credit;
+  $("#credit").textContent = credit ? credit[2] : "";
+  $("#artist").textContent = p?.artist || "";
+  $("#artist").href = p ? "#/artist/" + encodeURIComponent(p.artist) : "#/library";
+  $("#album").textContent = p ? p.album : "";
+  $("#album").disabled = $(".art-wrap").disabled = !p;
+  const meta = [p?.year, p?.styles?.[0]].filter(Boolean);
+  $("#metadata").textContent = p ? (p.album && meta.length ? " · " : "") + meta.join(" · ") :
+    pl ? "Press play to start the playlist." : "Press play to start the station.";
+  const labels = { seed: "From your seed artists", explore: "Exploring nearby", wildcard: "Linked by listeners" };
+  $("#bucket").textContent = labels[p?.why?.bucket] || "Station pick";
+  $("#add-current").hidden = !p;
+  $("#why-box").hidden = !p?.why;
+  $("#why-empty").hidden = !!p?.why;
+  document.body.style.removeProperty("--glow");
+  document.body.style.removeProperty("--glow-secondary");
   const art = $("#art");
   if (p) {
     art.hidden = false;
@@ -1001,9 +1004,7 @@ function renderNow() {
     art.hidden = true;
     $("#art-fallback").hidden = false;
   }
-  $("#seek").value = 0;
-  $("#t-cur").textContent = "0:00";
-  $("#t-dur").textContent = p ? fmt(p.duration) : "0:00";
+  updateProgress(current?.deck.el.currentTime || 0, p?.duration || 0);
   renderWhy();
   renderVotes();
   renderNext();
@@ -1026,7 +1027,7 @@ function renderNow() {
 function renderNext() {
   const n = queue[0];
   $("#next").hidden = !n || !current;
-  if (n) $("#next-text").textContent = `${n.artist} — ${n.title}`;
+  if (n) $("#next-text").title = $("#next-text").textContent = `${n.artist} · ${n.title}`;
 }
 
 const pct = (v) => Math.round(Math.max(0, Math.min(1, (v - 0.3) / 0.7)) * 100);
@@ -1059,7 +1060,7 @@ function renderWhy() {
   box.replaceChildren(...kids);
   $("#why-sum").textContent = w.bucket === "wildcard"
     ? `wild card via ${w.via || "listeners"} · style match ${pct(w.style)}`
-    : `artist #${w.artist_rank} in ${w.bucket} pool · style match ${pct(w.style)}`;
+    : `Style match ${pct(w.style)}% · Artist #${w.artist_rank} in the ${w.bucket} pool`;
 }
 
 function renderVotes() {
@@ -1088,15 +1089,76 @@ function renderVotes() {
   publishState();
 }
 
-// The mini bar: on the other pages, and on the player's own page while Now playing is scrolled out of view (a long
-// list of stations and playlists can push it below a desktop window's fold).
 let nowPlayingSeen = true;
+let suspended = null;
+
 function renderMini() {
-  const p = current && current.pick;
-  $("#mini").hidden = !p || (view === "player" && nowPlayingSeen);
+  const p = current?.pick;
+  const mini = $("#mini");
+  mini.hidden = !p || (view === "player" && nowPlayingSeen && !mini.closest("dialog"));
   if (!p) return;
-  $("#mini-title").textContent = `${p.artist} — ${p.title}`;
-  $("#mini-artist").textContent = pl ? pl.name : station ? station.name : "";
+  $("#mini-title").textContent = $("#title").textContent;
+  $("#mini .mini-text").title = `Return to player · ${p.title} · ${p.artist}`;
+  $("#mini-artist").textContent = [p.artist, (pl || station)?.name].filter(Boolean).join(" · ");
+  const art = $("#mini-art");
+  const src = `/api/tracks/${encodeURIComponent(p.track_id)}/cover?w=160`;
+  if (art.getAttribute("src") !== src) {
+    art.hidden = false;
+    art.src = src;
+  }
+}
+
+function paintSlider(input) {
+  input.style.setProperty("--fill", `${Number(input.value) / Number(input.max) * 100}%`);
+}
+
+function updateProgress(pos, duration) {
+  for (const input of [$("#seek"), $("#mini-seek")]) {
+    input.value = duration ? Math.round(pos / duration * 1000) : 0;
+    paintSlider(input);
+  }
+  $("#mini-cur").textContent = $("#t-cur").textContent = fmt(pos);
+  $("#mini-dur").textContent = $("#t-dur").textContent = fmt(duration);
+}
+
+function returnToPlayer() {
+  const dialog = $("dialog[open]");
+  if (view !== "player" || dialog) {
+    suspended = { view, hash: location.hash, scroll: window.scrollY, dialog, dialogScroll: dialog?.scrollTop };
+    if (dialog) dialog.close();
+    $("#resume-view").hidden = false;
+    $("#resume-view").textContent = dialog ? "Resume edit" : "Back to " + view;
+  }
+  if (view !== "player") go("#/");
+  else window.scrollTo(0, 0);
+}
+
+function resumeView() {
+  const saved = suspended;
+  if (!saved) return;
+  suspended = null;
+  $("#resume-view").hidden = true;
+  // The inactive view is still mounted, including its search results and unsaved inputs.
+  if (saved.view !== "player") {
+    history.pushState(null, "", saved.hash);
+    routedTo = location.href;
+    showView(saved.view);
+  }
+  window.scrollTo(0, saved.scroll);
+  if (saved.dialog) {
+    showEditor(saved.dialog);
+    saved.dialog.scrollTop = saved.dialogScroll;
+  }
+}
+
+function showEditor(dialog) {
+  if (suspended?.dialog === dialog) {
+    suspended = null;
+    $("#resume-view").hidden = true;
+  }
+  dialog.prepend($("#mini"));
+  renderMini();
+  dialog.showModal();
 }
 
 function renderPlayState() {
@@ -1104,12 +1166,13 @@ function renderPlayState() {
   const b = $("#play");
   b.classList.toggle("is-playing", playing);
   b.setAttribute("aria-label", playing ? "Pause" : "Play");
+  $("#mini-play").setAttribute("aria-label", playing ? "Pause" : "Play");
   $("#mini-play").replaceChildren(svgUse(playing ? "i-pause" : "i-play", 18));
   const air = $("#air");
   air.textContent = playing ? "ON AIR" : "PAUSED";
   air.classList.toggle("on", playing);
   $("#np-pixel").src = playing ? "pixel-listening.webp" : "pixel-napping.webp"; // Pixel listens along, naps when paused
-  renderStations(); // the on-air bars on the current preset
+  renderStations();
   if (pl) {
     renderPlaylistPanel();
     if (!playing) saveCursor(); // a pause keeps the spot for another device
@@ -1147,7 +1210,7 @@ function openDialog(st, seeds) {
   $("#sd-search").value = "";
   renderChips();
   renderResults();
-  $("#station-dialog").showModal();
+  showEditor($("#station-dialog"));
   $("#sd-search").focus();
 }
 
@@ -1159,7 +1222,7 @@ function renderChips() {
 
 function renderResults() {
   const q = $("#sd-search").value.trim().toLowerCase();
-  const list = artists.filter((a) => !chosen.includes(a.name) && (!q || a.name.toLowerCase().includes(q))).slice(0, q ? 20 : 0);
+  const list = artists.filter((a) => !chosen.includes(a.name) && (!q || a.name.toLowerCase().includes(q))).slice(0, q ? 20 : 5);
   $("#sd-results").replaceChildren(...list.map((a) => el("li", {}, el("button", {
     type: "button", onclick: () => { chosen.push(a.name); $("#sd-search").value = ""; renderChips(); renderResults(); $("#sd-search").focus(); },
   }, el("span", { class: "grow" }, a.name, el("span", {}, a.styles.join(", "))), el("span", { class: "mono" }, String(a.tracks))))));
@@ -1180,10 +1243,13 @@ async function saveDialog(ev) {
       renderStation();
       renderStations();
       if (current) fetchNext();
+    } else if (editing) {
+      renderStations();
     } else {
       go(`#/station/${st.id}`);
       await openStation(st, true);
     }
+    if (view === "tune" && editing) tune.stationPage($("#tune"), st.id);
   } catch (e) {
     $("#sd-error").textContent = e.message;
   }
@@ -1194,6 +1260,7 @@ async function deleteStation() {
   try {
     await api("DELETE", `/api/stations/${editing.id}`);
     $("#station-dialog").close();
+    if (view === "tune") go("#/stations");
     if (station && station.id === editing.id) { if (ctx) stopAll(); station = null; renderNow(); }
     stations = await api("GET", "/api/stations");
     renderStations();
@@ -1205,18 +1272,44 @@ async function deleteStation() {
 
 // ---------------------------------------------------------------- knobs
 
-let knobTimer = null;
+// Debounce per station. A user can switch stations while a save is pending.
+const mixSaves = new Map();
 function knobsChanged() {
   if (!station) return;
-  station.knobs = { adventure: Number($("#adventure").value), seed_share: Number($("#seed-share").value), live: $("#live").checked };
+  const id = station.id;
+  const knobs = { adventure: Number($("#adventure").value), seed_share: Number($("#seed-share").value), live: $("#live").checked };
+  const previous = mixSaves.get(id);
+  const saved = previous?.saved || station.knobs;
+  station.knobs = knobs;
   renderMix();
-  clearTimeout(knobTimer);
-  knobTimer = setTimeout(async () => {
-    try {
-      station = await api("PATCH", `/api/stations/${station.id}`, { knobs: station.knobs });
+  $("#mix-sum").textContent = "Updating upcoming tracks…";
+  clearTimeout(previous?.timer);
+  const change = { saved, pending: previous?.pending };
+  mixSaves.set(id, change);
+  change.timer = setTimeout(async () => {
+    await change.pending;
+    if (mixSaves.get(id) !== change) return;
+    change.pending = api("PATCH", `/api/stations/${id}`, { knobs }).then(async (updated) => {
+      const next = mixSaves.get(id);
+      if (!next) return;
+      next.saved = updated.knobs;
+      if (next !== change) return;
+      const preset = stations.find(s => s.id === id);
+      if (preset) preset.knobs = updated.knobs;
+      if (station?.id !== id) return;
+      station.knobs = updated.knobs;
+      $("#mix-sum").textContent = "Mix updated. Changes apply to upcoming tracks.";
       await clearQueue();
-      if (current) fetchNext();
-    } catch (e) { setStatus(e.message); }
+      if (current && station?.id === id) fetchNext();
+    }).catch((e) => {
+      if (mixSaves.get(id) !== change) return;
+      const preset = stations.find(s => s.id === id);
+      if (preset) preset.knobs = change.saved;
+      if (station?.id !== id) return;
+      station.knobs = change.saved;
+      renderStation();
+      $("#mix-sum").textContent = "Could not save the mix. " + e.message;
+    }).finally(() => { if (mixSaves.get(id) === change) mixSaves.delete(id); });
   }, 400);
 }
 
@@ -1227,13 +1320,17 @@ let booted = false;
 
 function showView(v) {
   view = v;
-  $("#view-player").hidden = v !== "player";
-  $("#tune").hidden = v !== "tune";
-  $("#account").hidden = v !== "account";
-  $("#catalog").hidden = v !== "catalog";
-  $("#library").hidden = v !== "library";
-  $("#account-link").setAttribute("aria-current", v === "account" ? "page" : "false");
-  $("#catalog-link").setAttribute("aria-current", v === "catalog" || v === "library" ? "page" : "false");
+  $("#view-player").hidden = !["player", "stations", "playlists", "playlist"].includes(v);
+  for (const id of ["tune", "account", "catalog", "library"]) $("#" + id).hidden = v !== id;
+  const active = { tune: "stations", catalog: "library", playlist: "playlists" }[v] || v;
+  for (const link of document.querySelectorAll(".topnav a")) {
+    link.setAttribute("aria-current", link.hash === "#/" + active ? "page" : "false");
+  }
+  if (v !== "player") {
+    suspended = null;
+    $("#resume-view").hidden = true;
+  }
+  document.body.classList.toggle("on-player", v === "player");
   renderStations();
   renderStation();
   renderMini();
@@ -1257,7 +1354,14 @@ function route() {
   routedTo = location.href;
   const h = location.hash;
   let m;
-  if (/^#\/catalog(\?.*)?$/.test(h)) {
+  if (h === "#/stations" || h === "#/playlists") {
+    showView(h.slice(2));
+  } else if ((m = h.match(/^#\/playlists\/(\d+)$/))) {
+    preview = null;
+    $("#pl-find").value = "";
+    showView("playlist");
+    previewPlaylist(Number(m[1]));
+  } else if (/^#\/catalog(\?.*)?$/.test(h)) {
     showView("catalog");
     catalog.catalogPage($("#catalog"));
   } else if ((m = h.match(/^#\/library(?:\?q=(.*))?$/))) {
@@ -1276,7 +1380,7 @@ function route() {
     showView("player");
     history.replaceState(null, "", "#/");
     openDialog(null, [decodeURIComponent(m[1])]);
-  } else if ((m = h.match(/^#\/account(?:\/(adjust|bans|liked))?$/))) {
+  } else if ((m = h.match(/^#\/account(?:\/(adjust|bans|liked|devices|family|analyzer))?$/))) {
     showView("account");
     tune.accountPage($("#account"), m[1] || null);
   } else if ((m = h.match(/^#\/station\/(\d+)\/tune$/))) {
@@ -1302,6 +1406,12 @@ catalog.init({ api, el, svgUse });
 library.init({ api, el, svgUse, go, onAdded: (id) => refreshPlaylist(id), onPlay: (id, items) => playAdded(id, items), playQueue, queueAdd,
   playing: () => (current ? current.pick.track_id : null) });
 
+async function signOut() {
+  if (ctx) stopAll();
+  await api("POST", "/api/logout").catch(() => {});
+  location.reload();
+}
+
 tune.init({
   api, el, fmt, svgUse, pad2,
   me: () => me,
@@ -1309,8 +1419,14 @@ tune.init({
   presets,
   artists: () => artists,
   changed: stationChanged,
+  editStation: (st) => openDialog(st),
+  currentStation: () => station?.id,
+  mix: () => {
+    returnToPlayer();
+    setTimeout(() => $('button[aria-controls="mix-panel"]').click());
+  },
   send: (sid, events) => api("POST", `/api/stations/${sid}/events`, events),
-  logout: () => $("#logout").click(),
+  logout: signOut,
 });
 
 // ---------------------------------------------------------------- boot
@@ -1382,19 +1498,10 @@ function wire() {
       $("#setup-error").textContent = e.message;
     }
   });
-  $("#logout").addEventListener("click", async () => {
-    if (ctx) stopAll();
-    await api("POST", "/api/logout").catch(() => {});
-    station = null;
-    pl = null;
-    playlists = [];
-    showLogin();
-  });
   $("#empty-new").addEventListener("click", () => openDialog(null));
-  $("#new-station-sm").addEventListener("click", () => openDialog(null));
-  $("#edit-station").addEventListener("click", () => openDialog(station));
-  $("#edit-playlist").addEventListener("click", () => pl && openPlaylistDialog(pl));
-  $("#save-queue").addEventListener("click", () => isQueue() && openPlaylistDialog(pl));
+
+  $("#edit-playlist").addEventListener("click", () => openPlaylistDialog(displayedList()));
+  $("#save-queue").addEventListener("click", () => openPlaylistDialog(displayedList()));
   $("#add-current").addEventListener("click", (ev) => {
     // from a station's now playing: add it, and the station keeps playing
     if (current) library.openAdd(ev.currentTarget, { tracks: [current.pick.track_id] }, `${current.pick.artist} — ${current.pick.title}`, 1, "song", { play: false });
@@ -1404,6 +1511,8 @@ function wire() {
     savePlaylistDialog(ev);
   });
   $("#pd-delete").addEventListener("click", deletePlaylist);
+  $("#pl-play").addEventListener("click", () => playListSelection(undefined, false));
+  $("#pl-shuffle").addEventListener("click", () => playListSelection(undefined, true));
   $("#pl-find").addEventListener("input", renderPlaylistPanel);
   wirePlaylistDrag();
   $("#station-form").addEventListener("submit", (ev) => {
@@ -1479,27 +1588,57 @@ function wire() {
   $("#ban-song-all").addEventListener("click", () => banAndSkip(
     (p) => api("PUT", "/api/account/overrides", { kind: "ban_song", target: p.track_id }),
     (p) => `"${p.title}" won't play on any of your stations (undo under Account & taste).`));
+  $("#mix-reset").addEventListener("click", () => {
+    $("#adventure").value = 0.5;
+    $("#seed-share").value = 0.35;
+    $("#live").checked = false;
+    knobsChanged();
+  });
+  for (const button of document.querySelectorAll("#station-stack .tabs button")) {
+    button.addEventListener("click", () => {
+      for (const tab of button.parentElement.children) {
+        tab.setAttribute("aria-pressed", String(button === tab));
+        document.getElementById(tab.getAttribute("aria-controls")).hidden = button !== tab;
+      }
+      document.getElementById(button.getAttribute("aria-controls")).scrollIntoView({ block: "nearest" });
+    });
+  }
+  for (const node of [$(".art-wrap"), $("#album")]) {
+    node.addEventListener("click", () => current && library.openAlbum(current.pick.track_id));
+  }
+  $("#more-current").addEventListener("click", (ev) => {
+    if (!current) {
+      if (station) openDialog(station);
+      else if (pl) openPlaylistDialog(pl);
+      return;
+    }
+    const p = current.pick;
+    const extra = [
+      { icon: "i-disc", label: "Open album", run: () => library.openAlbum(p.track_id) },
+      { icon: "i-user", label: "View artist", run: () => go("#/artist/" + encodeURIComponent(p.artist)) },
+    ];
+    if (station) extra.push({ icon: "i-radio", label: "Edit station", run: () => openDialog(station) });
+    else extra.push({ icon: "i-list", label: isQueue() ? "Save as playlist" : "Edit playlist", run: () => openPlaylistDialog(pl) });
+    library.openMenu(ev.currentTarget, { tracks: [p.track_id] }, p.title, extra);
+  });
+  $("#mini-art").addEventListener("error", () => { $("#mini-art").hidden = true; });
   $("#mini-play").addEventListener("click", () => $("#play").click());
   $("#station-new").addEventListener("click", () => openDialog(null));
   $("#playlist-new").addEventListener("click", () => openPlaylistDialog(null));
-  for (const id of ["stations", "playlists"]) {
-    $(`#${id}-more`).addEventListener("click", () => {
-      store.set(`fold-${id}`, store.get(`fold-${id}`) === "open" ? "" : "open");
-      foldTiles(id, id === "stations" ? 2 : 1);
-    });
-    new ResizeObserver(() => foldTiles(id, id === "stations" ? 2 : 1)).observe($(`#${id}`));
-    $(`#${id}`).addEventListener("wheel", stripWheel, { passive: false });
-  }
   $("#mini-skip").addEventListener("click", () => $("#skip").click());
-  // the bar's text: on the player's page it scrolls to Now playing, elsewhere it goes back to the player
-  $("#mini .mini-text").addEventListener("click", () => {
-    if (view === "player") $(".nowplaying").scrollIntoView({ behavior: "smooth", block: "start" });
-    else go(pl ? `#/playlist/${pl.id}` : station ? `#/station/${station.id}` : "#/");
-  });
-  new IntersectionObserver(([e]) => {
-    nowPlayingSeen = e.isIntersecting;
+  $("#mini .mini-text").addEventListener("click", returnToPlayer);
+  $("#resume-view").addEventListener("click", resumeView);
+  for (const dialog of document.querySelectorAll("dialog")) {
+    dialog.addEventListener("close", () => {
+      if (dialog.open || !dialog.contains($("#mini"))) return;
+      $("#app").append($("#mini"));
+      renderMini();
+    });
+  }
+  new IntersectionObserver(([entry]) => {
+    nowPlayingSeen = entry.isIntersecting;
     renderMini();
-  }, { threshold: 0.25 }).observe($(".nowplaying"));
+  }).observe($(".transport"));
   window.addEventListener("popstate", onAddress);
   window.addEventListener("hashchange", onAddress);
   // in-app links ("#/…") go through go() as well
@@ -1531,24 +1670,25 @@ function wire() {
   $("#art").addEventListener("error", () => { $("#art").hidden = true; $("#art-fallback").hidden = false; });
   $("#art").addEventListener("load", captureArt);
 
-  const seek = $("#seek");
-  seek.addEventListener("input", () => { seeking = true; });
-  seek.addEventListener("change", () => {
-    seeking = false;
-    if (current && isFinite(current.deck.el.duration)) current.deck.el.currentTime = (seek.value / 1000) * current.deck.el.duration;
-  });
-
-  for (const id of ["#adventure", "#seed-share", "#live"]) $(id).addEventListener("input", knobsChanged);
-  $("#volume").addEventListener("input", () => {
-    if (master) master.gain.value = Number($("#volume").value);
-    $("#vol-val").textContent = String(Math.round(Number($("#volume").value) * 100));
-    store.set("volume", $("#volume").value);
-  });
-  const savedVol = store.get("volume");
-  if (savedVol !== null) {
-    $("#volume").value = savedVol;
-    $("#vol-val").textContent = String(Math.round(Number(savedVol) * 100));
+  for (const seek of [$("#seek"), $("#mini-seek")]) {
+    seek.addEventListener("input", () => { seeking = true; paintSlider(seek); });
+    seek.addEventListener("change", () => {
+      seeking = false;
+      if (current && isFinite(current.deck.el.duration)) current.deck.el.currentTime = seek.value / 1000 * current.deck.el.duration;
+    });
+    seek.addEventListener("blur", () => { seeking = false; });
   }
+  for (const id of ["#adventure", "#seed-share", "#live"]) $(id).addEventListener("input", knobsChanged);
+  const volumes = [$("#volume"), $("#mini-volume")];
+  function syncVolume(value) {
+    for (const input of volumes) { input.value = value; paintSlider(input); }
+  }
+  for (const volume of volumes) volume.addEventListener("input", () => {
+    if (master) master.gain.value = Number(volume.value);
+    store.set("volume", volume.value);
+    syncVolume(volume.value);
+  });
+  syncVolume(store.get("volume") ?? 1);
 
   if ("mediaSession" in navigator) {
     navigator.mediaSession.setActionHandler("play", () => current && current.deck.el.play());
@@ -1604,7 +1744,26 @@ function publishState() {
 // The cover as a small JPEG data URL, so the app needs no session of its own to show it.
 function captureArt() {
   const p = current && current.pick, img = $("#art");
-  if (!hostPost || !p || !img.naturalWidth) return;
+  if (!p || !img.naturalWidth) return;
+  // A small sample gives the sleeve its ambient light without blurring a full-size cover.
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 8;
+    const c = canvas.getContext("2d");
+    c.drawImage(img, 0, 0, 8, 8);
+    const pixels = c.getImageData(0, 0, 8, 8).data;
+    const colors = [];
+    for (let i = 0; i < pixels.length; i += 4) {
+      const rgb = [...pixels.slice(i, i + 3)];
+      colors.push({ rgb, saturation: Math.max(...rgb) - Math.min(...rgb) });
+    }
+    colors.sort((a, b) => b.saturation - a.saturation);
+    const main = colors[0].rgb;
+    const second = colors.find(({ rgb }) => rgb.some((v, i) => Math.abs(v - main[i]) > 100));
+    if (colors[0].saturation > 32) document.body.style.setProperty("--glow", `rgba(${main},.29)`);
+    if (second) document.body.style.setProperty("--glow-secondary", `rgba(${second.rgb},.16)`);
+  } catch { /* Keep the midnight palette when artwork pixels are unavailable. */ }
+  if (!hostPost) return;
   try {
     const c = document.createElement("canvas");
     c.width = c.height = 300;

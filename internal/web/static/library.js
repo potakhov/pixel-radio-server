@@ -52,6 +52,7 @@ function img(src, cls, alt = "") {
 function photo(artist, a, cls, w) {
   if (artist.p) return el("span", { class: cls }, img(art(artist.n, "photo", w)));
   const covers = doc.albums.filter((al) => al.a === a).map((al) => al.c).slice(0, 4);
+  if (covers.length === 1) return el("span", { class: cls }, img(cover(covers[0], w)));
   while (covers.length && covers.length < 4) covers.push(covers[0]);
   return el("span", { class: cls + " collage" }, ...covers.map((c) => img(cover(c, 160))));
 }
@@ -117,26 +118,42 @@ function playOne(req, what) {
 
 // ---------------------------------------------------------------- the library page
 
+export async function openAlbum(trackId) {
+  const origin = location.href;
+  try {
+    await load();
+    if (location.href !== origin) return;
+    const song = doc.songs.find(s => s[0] === trackId);
+    if (song) go(albumHref(doc.albums[song[2]]));
+    else toast("This track is no longer in the library.");
+  } catch (e) { toast(e.message); }
+}
+
 let tab = "artists";
 
 export async function libraryPage(root, q, which) {
   if (which) tab = which;
   if (!doc) root.replaceChildren(el("div", { class: "page" }, el("p", { class: "muted" }, "Loading the library…")));
   try { await load(); } catch (e) { root.replaceChildren(el("div", { class: "page" }, el("p", { class: "error" }, e.message))); return; }
-  const input = el("input", { type: "search", placeholder: "Search artists, albums, songs", "aria-label": "Search the library", value: q || "" });
+  const input = el("input", { type: "search", placeholder: "Artists, albums or songs", "aria-label": "Search the library", value: q || "" });
   let timer = null;
   input.addEventListener("input", () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
       const v = input.value.trim();
-      history.replaceState(null, "", v ? `#/library?q=${encodeURIComponent(v)}` : "#/library");
+      if (!input.isConnected) return;
+      if (!root.hidden) history.replaceState(null, "", v ? `#/library?q=${encodeURIComponent(v)}` : "#/library");
       renderBody(body, v);
     }, 150);
   });
   const body = el("div", { class: "stack" });
-  root.replaceChildren(el("div", { class: "page" }, el("label", { class: "lib-search" }, svgUse("i-search", 20), input), body));
+  const counts = [plural(doc.artists.length, "artist", "artists"), plural(doc.albums.length, "album", "albums"),
+    plural(doc.songs.length, "song", "songs")];
+  root.replaceChildren(el("div", { class: "page" },
+    el("header", { class: "page-head library-head" },
+      el("div", {}, el("span", { class: "label" }, "Collection"), el("h1", {}, "Library"), el("p", {}, counts.join(" · "))),
+      el("label", { class: "lib-search" }, svgUse("i-search", 19), input)), body));
   renderBody(body, q);
-  if (!q) input.focus({ preventScroll: true });
 }
 
 function renderBody(body, q) {
@@ -148,9 +165,7 @@ function renderBrowse(body) {
   const tabs = el("div", { class: "lib-tabs" },
     ...[["artists", "Artists"], ["newest", "Newest releases"]].map(([k, label]) =>
       el("button", { type: "button", class: "toggle", "aria-pressed": String(tab === k), onclick: () => { tab = k; renderBrowse(body); } }, label)),
-    // the whole collection as a filterable table (the catalog page; unanalyzed albums included)
-    el("a", { class: "toggle", href: "#/catalog", style: "text-decoration:none" }, "All albums, filterable"),
-    el("span", { class: "label" }, `${plural(doc.artists.length, "artist", "artists")} · ${plural(doc.albums.length, "album", "albums")} · ${plural(doc.songs.length, "song", "songs")}`));
+    el("a", { class: "toggle", href: "#/catalog" }, "All albums"));
   let content;
   if (tab === "newest") {
     const recent = [...doc.albums].filter((a) => /^\d{4}$/.test(a.y)).sort((a, b) => b.y.localeCompare(a.y)).slice(0, 36);
@@ -263,7 +278,7 @@ export async function artistPage(root, name) {
         : el("span", { class: "tag out", title: "Not in the library" }, s.name)))));
   }
   const yours = [...info.stations.map((s) => el("a", { class: "tag", href: `#/station/${s.id}` }, s.name)),
-    ...info.playlists.map((p) => el("a", { class: "tag", href: `#/playlist/${p.id}` }, svgUse("i-list", 12), p.name))];
+    ...info.playlists.map((p) => el("a", { class: "tag", href: `#/playlists/${p.id}` }, svgUse("i-list", 12), p.name))];
   if (yours.length) side.push(el("div", {}, el("span", { class: "label" }, "Your stations and playlists"), el("div", { class: "tags" }, ...yours)));
   const bio = el("section", { class: "panel bio" },
     el("div", {}, bioText, more, info.url ? el("p", { class: "src" }, "Biography from ", el("a", { href: info.url, target: "_blank", rel: "noopener" }, info.bio_source === "wikipedia" ? "Wikipedia" : "Last.fm"), " (CC BY-SA).") : null),
@@ -279,7 +294,7 @@ export async function artistPage(root, name) {
   const secs = order.filter((k) => groups.has(k)).map((k) => el("section", { class: "disc-sec" },
     el("div", { class: "sec-head" }, el("h2", {}, k), el("span", { class: "label" }, String(groups.get(k).length))),
     el("div", { class: "album-grid" }, ...groups.get(k).map((al) => albumCard(al, false)))));
-  root.replaceChildren(el("div", { class: "page" }, hero, bio, ...secs));
+  root.replaceChildren(el("div", { class: "page" }, el("a", { class: "back", href: "#/library" }, "← Library"), hero, bio, ...secs));
 }
 
 // ---------------------------------------------------------------- album page
@@ -322,7 +337,7 @@ export async function albumPage(root, path, nowId) {
       el("button", { type: "button", class: "add", title: "Play next, add to queue", "aria-label": `More for ${s[1]}`, "aria-haspopup": "menu",
         onclick: (ev) => openMenu(ev.currentTarget, { tracks: [s[0]] }, s[1]) }, svgUse("i-more", 16))));
   }
-  root.replaceChildren(el("div", { class: "page" }, head, el("section", { class: "pl-panel" }, el("ol", { class: "trk" }, ...rows))));
+  root.replaceChildren(el("div", { class: "page" }, el("a", { class: "back", href: "#/library" }, "← Library"), head, el("section", { class: "pl-panel" }, el("ol", { class: "trk" }, ...rows))));
 }
 
 // ---------------------------------------------------------------- add to playlist

@@ -76,7 +76,7 @@ const playerLink = (id) => ctx.el("a", { class: "btn lg", href: id ? `#/station/
 
 // ---------------------------------------------------------------- station page
 
-export async function stationPage(root, id) {
+export async function stationPage(root, id, selected = 0) {
   const { el, api } = ctx;
   root.replaceChildren(el("p", { class: "muted" }, "Loading…"));
   let data;
@@ -88,7 +88,7 @@ export async function stationPage(root, id) {
   }
   const { station, insight } = data;
   const send = async (events) => { await ctx.send(id, events); ctx.changed(id); };
-  const reload = () => stationPage(root, id);
+  const reload = () => stationPage(root, id, selected);
   const num = ctx.pad2(Math.max(1, ctx.presets().findIndex((s) => s.id === id) + 1));
   let filter = "", showAll = false;
 
@@ -141,6 +141,7 @@ export async function stationPage(root, id) {
   const search = el("input", { placeholder: "Filter artists…", "aria-label": "Filter artists" });
   search.addEventListener("input", () => { filter = search.value.trim().toLowerCase(); renderArtists(); });
   const all = sw(false, "Show all artists", (on) => { showAll = on; renderArtists(); });
+  const scoresToggle = sw(false, "Detailed scores", (on) => wrap.classList.toggle("detailed", on));
   renderArtists();
 
   // ---- recent picks
@@ -198,17 +199,21 @@ export async function stationPage(root, id) {
 
   const tableBox = (rows, headCols) => el("div", { class: "table-wrap" }, headCols ? table(headCols, rows) : el("table", {}, el("tbody", {}, ...rows)));
 
-  root.replaceChildren(el("div", { class: "page" },
+  const page = el("div", { class: "page" },
     head(`TUNING · CH ${num}`, station.name, "Seeds: " + station.seeds.join(" · "),
-      [playerLink(id), btn("Refresh", reload, "lg")]),
+      [ctx.currentStation() === id ? btn("Station mix", ctx.mix, "lg") :
+        el("a", { class: "btn", href: `#/station/${id}` }, "Open station"),
+      btn("Edit station", () => ctx.editStation(station)), btn("Refresh", reload, "quiet")]),
     fold("How the score works", null, el("p", { class: "fold-body muted", style: "max-width:72ch;padding-top:0" },
       "Score is how strongly the station leans toward an artist right now: similarity to your seeds, style match, your likes, dislikes " +
       "and early skips, the account profile, and adjustments. A vote counts most on the song itself, a little on its artist, and " +
       "on songs that sound very close to it: a dislike doesn't turn the station off the whole artist. About a third of picks come " +
       "from the seeds; the rest go to the top-scoring other artists, with recently played ones held back. Use the slider to ask " +
       "for more or less of an artist on this station, or ban it."), false, 18),
-    el("section", { style: "display:flex;flex-direction:column;gap:12px" },
-      el("div", { class: "sec-toolbar" }, el("h2", {}, "Artists"), search, el("label", { class: "switch-label" }, all, "Show all artists")),
+    el("section", { class: "artist-tuning stack" },
+      el("div", { class: "sec-toolbar" }, search,
+        el("label", { class: "switch-label" }, all, "Show all artists"),
+        el("label", { class: "switch-label" }, scoresToggle, "Detailed scores")),
       wrap),
     fold("Recent picks", `last ${insight.recent.length} · ${skippedN} skipped`,
       recentRows.length ? tableBox(recentRows, [["Time"], ["Track and why"], ["Pool"], ["Score", "num"], ["Outcome"], [""]])
@@ -217,7 +222,24 @@ export async function stationPage(root, id) {
       voteRows.length ? tableBox(voteRows) : el("p", { class: "fold-body empty-note" }, "No votes yet. Likes and dislikes in the player land here.")),
     replayFold(id),
     fold("Banned songs", String(insight.banned_songs.length),
-      el("div", { style: "padding:0 20px 12px" }, ...(songRows.length ? songRows : [el("p", { class: "empty-note", style: "padding-bottom:8px" }, "None.")])))));
+      el("div", { style: "padding:0 20px 12px" }, ...(songRows.length ? songRows : [el("p", { class: "empty-note" }, "None.")]))));
+  const [header, explanation, artists, ...folds] = page.children;
+  const tabs = el("div", { class: "tabs", role: "group", "aria-label": "Station tuning" });
+  const groups = [[explanation, artists], ...folds.map(fold => [fold])];
+  function select(index) {
+    selected = index;
+    groups.forEach((group, i) => {
+      tabs.children[i].setAttribute("aria-pressed", String(i === index));
+      for (const panel of group) panel.hidden = i !== index;
+      if (i === index && i > 0) group[0].open = true;
+    });
+  }
+  ["Artists", "Recent picks", "Votes", "Replay", "Banned songs"].forEach((label, i) => {
+    tabs.append(el("button", { type: "button", onclick: () => select(i) }, label));
+  });
+  header.after(tabs);
+  select(selected);
+  root.replaceChildren(page);
 }
 
 // ---------------------------------------------------------------- replay
@@ -435,8 +457,20 @@ export async function accountPage(root, sub = null) {
   };
 
   const pages = { adjust: adjustPage, bans: bansPage, liked: likedPage };
+  const links = [["", "Overview"], ["adjust", "Artist adjustments"], ["liked", "Liked profile"],
+    ["bans", "Banned everywhere"], ["devices", "Devices"]];
+  if (me.is_admin) links.push(["family", "Family"], ["analyzer", "Analyzer"]);
+  const nav = el("nav", { class: "tabs", "aria-label": "Account" }, ...links.map(([key, label]) =>
+    el("a", { href: key ? "#/account/" + key : "#/account", "aria-current": (sub || "") === key ? "page" : "false" }, label)));
+  if (sub === "devices" || (me.is_admin && (sub === "family" || sub === "analyzer"))) {
+    const sections = sub === "devices" ? [sessionsFold(), passwordFold(me)] : [sub === "family" ? usersFold() : activityFold()];
+    sections[0].open = true;
+    root.replaceChildren(el("div", { class: "page" }, head(eyebrow, "Account & taste", "", [backLink]), nav, ...sections));
+    return;
+  }
   if (pages[sub]) {
-    root.replaceChildren(el("div", { class: "page" }, ...pages[sub]()));
+    const [header, ...sections] = pages[sub]();
+    root.replaceChildren(el("div", { class: "page" }, header, nav, ...sections));
     return;
   }
 
@@ -476,17 +510,13 @@ export async function accountPage(root, sub = null) {
         el("span", { class: "go" }, "Tuning →"));
     }) : [el("p", { class: "empty-note" }, "No stations yet.")]));
 
-  const folds = [passwordFold(me), sessionsFold(), ...(me.is_admin ? [usersFold(), activityFold()] : [])];
-
   root.replaceChildren(el("div", { class: "page" },
     head(eyebrow, "Account & taste",
-      "This layer applies to every station you own. A like on any station gently pulls the others toward that sound (a dislike " +
-      "stays with the station where you gave it). Adjustments and bans here add to each station's own.",
+      "Your likes influence all stations. Dislikes stay with the station where you gave them.",
       [playerLink(null), btn("Refresh", reload, "lg"), btn("Sign out", () => ctx.logout(), "lg quiet")]),
-    listeningCard(),
+    nav, listeningCard(),
     el("div", { class: "summary-cards" }, adjCard, banCard, likedCard),
-    stationsCard,
-    ...folds));
+    stationsCard));
 }
 
 // ---------------------------------------------------------------- your listening
@@ -697,7 +727,7 @@ function listenedCell(p) {
 
 function usersFold() {
   const { el, api } = ctx;
-  const body = el("div", { style: "overflow-x:auto" });
+  const body = el("div", { class: "table-wrap" });
   const msg = el("p", { class: "muted small", role: "status" });
   const say = (t) => { msg.textContent = t; };
   const count = el("span", { class: "fold-meta" });
